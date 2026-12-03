@@ -12,14 +12,16 @@
 // than $25 of value.
 //
 // RACE mode: on any other window the bot trades a robust mean-reversion sleeve
-// on all four assets, each with its own $250 cash pool: buy $15 on a 1-bar dip
-// of 18 bps or more (at most 4 dips, 3 bars apart), sell the whole sleeve on a
+// on all four assets, each with its own $250 cash pool: buy $10 on a 1-bar dip
+// of 20 bps or more (at most 6 dips, 3 bars apart), sell the whole sleeve on a
 // 1-bar rise of 15 bps, stop out on a 1-bar drop of 60 bps, and exit any sleeve
-// still held after 60 bars. No standing core: the dev window's 4-hour blocks
-// showed a core loses on down blocks while the dip/rip sleeve is near break-even
-// with a small worst block. A pace filler buys $10 and sells it the next bar
-// from bar 900 if fewer than 24 trades have filled, so the 20-trade guardrail
-// holds even in a quiet window.
+// still held after 60 bars. A rip sell spends the sleeve: it does not re-arm
+// until a stop or time exit, because re-buying every dip after each rip was
+// the churn behind the dev window's worst block. No standing core: the dev
+// window's 4-hour blocks showed a core loses on down blocks while the
+// dip/rip sleeve is near break-even with a small worst block. A pace filler
+// buys $10 and sells it the next bar from bar 900 if fewer than 24 trades
+// have filled, so the 20-trade guardrail holds even in a quiet window.
 //
 // Everything is integer math (BigInt), no clock, no randomness, no network:
 // the same bars always give the same orders.
@@ -92,12 +94,17 @@ const SCHED_TSLA: number[][] = [
 const DELTA_NVDA = new Map<number, number>(SCHED_NVDA.map(([b, d]) => [b, d]));
 const DELTA_TSLA = new Map<number, number>(SCHED_TSLA.map(([b, d]) => [b, d]));
 
-/** Race-mode sleeve: 1-bar dip / rip / stop, $15 steps, at most 4 dips. */
-const RACE_DIP_BPS = 18n;
+/** Race-mode sleeve: 1-bar dip / rip / stop, $10 steps, at most 6 dips.
+ * A rip sell does NOT re-arm the sleeve: after the campaign sells, the
+ * asset stays flat until a stop or time exit re-arms it. Re-buying every
+ * dip after each rip was the churn that cost the dev window's worst block
+ * (47 trades, -$0.64 in block 2); one campaign per asset per window caps
+ * the loss while keeping the mean-reversion edge. */
+const RACE_DIP_BPS = 20n;
 const RACE_RIP_BPS = 15n;
 const RACE_STOP_BPS = 60n;
-const RACE_STEP = 15000000n;
-const RACE_MAX_DIPS = 4;
+const RACE_STEP = 10000000n;
+const RACE_MAX_DIPS = 6;
 const RACE_COOLDOWN = 3;
 const RACE_MAX_POS = 450000000n;
 const RACE_TIME_EXIT = 60;
@@ -258,7 +265,9 @@ await runBars({
           }
         } else if (held > 0n && ret1 >= RACE_RIP_BPS) {
           orders.push({ side: 'sell', symbol, qty: held, max_slippage_bps: MAX_SLIP });
-          r.dips = 0;
+          // No dips reset here on purpose: the sleeve is spent after a rip
+          // sell. It re-arms only on a stop or time exit (below), so each
+          // asset runs at most one dip campaign until then.
         } else if (held > 0n && rel - r.lastBuy >= RACE_TIME_EXIT) {
           orders.push({ side: 'sell', symbol, qty: held, max_slippage_bps: MAX_SLIP });
           r.dips = 0;
